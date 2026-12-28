@@ -1087,6 +1087,8 @@ class KrokHelperQtApp(QMainWindow):
 
         self.page_stack = QStackedWidget()
         self.page_stack.setObjectName("PageStack")
+        # 提前创建原生页栈，避免嵌入打轴页时主窗口保留鼠标悬停处的光标。
+        self.page_stack.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         self.page_stack.installEventFilter(self)
         page_stack_container = QWidget()
         self._page_stack_container_layout = QVBoxLayout(page_stack_container)
