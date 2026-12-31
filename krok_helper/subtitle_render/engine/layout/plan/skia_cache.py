@@ -6,6 +6,7 @@ from krok_helper.subtitle_render.domain.models import (
     FONT_EMBOLDEN_FIELDS, LYRICS_LAYOUT_FIELDS, STROKE_BEFORE_FIELDS, STROKE_BEFORE_BLUR_FIELDS,
     SHADOW_BEFORE_FIELDS, STROKE_BLUR_FIELDS, Style, SubtitleStyleScheme,
 )
+from krok_helper.subtitle_render.domain.timing import STAR_COLOR_FIELDS
 from ..layout_context import _LAYOUT_PASS, current_roll_shift_ms
 from ..line.style import entry_animation_ms, exit_animation_ms
 from ..display.skia_collision import SkiaCollisionGeometry
@@ -24,6 +25,7 @@ from .orchestrator import _rebind_plan_line_styles
 # In particular, stroke widths, font slots, ruby spacing and signal dimensions
 # remain inputs (inline volume columns reserve space in the Skia layout).
 _DRAW_FIELDS = frozenset((
+    *STAR_COLOR_FIELDS,
     *FONT_EMBOLDEN_FIELDS, *STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS, *SHADOW_BEFORE_FIELDS,
 )) | frozenset('''
     base_color fill_color fill_gradient_enabled fill_gradient_start_color

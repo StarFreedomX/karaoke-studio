@@ -145,6 +145,19 @@ void prepareRoleCharacterMotion(const ResolvedLine& line, RoleEffect& fx, int fi
     run.characterMotion = {entering ? fx.entry.effect : "", leaving ? fx.exit.effect : "",
         entering ? fx.entry.durationMs : 0, leaving ? fx.exit.durationMs : 0, fx.em,
         line.characterMotion.stacked, line.characterMotion.lowerLane};
+    if (run.characterMotion.usesStar()) {
+        const auto slice = [&](const std::vector<SkColor>& colors) {
+            if (colors.empty()) return std::vector<SkColor>{};
+            return std::vector<SkColor>(colors.begin() + first, colors.begin() + last + 1);
+        };
+        run.characterMotion.dropChange = line.characterMotion.dropChange;
+        run.characterMotion.returnChange = line.characterMotion.returnChange;
+        run.characterMotion.guideUsesGold = line.characterMotion.guideUsesGold;
+        run.characterMotion.dropColors = slice(line.characterMotion.dropColors);
+        run.characterMotion.returnColors = slice(line.characterMotion.returnColors);
+        for (int i = first; i <= last; ++i)
+            run.scanline.guideColors.push_back(line.scanline.starColor(i));
+    }
     run.wipeRightToLeft = line.wipeRightToLeft;
     run.vertical = line.vertical;
     if (volume) {

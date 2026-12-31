@@ -40,7 +40,7 @@ from krok_helper.subtitle_render.engine.guide.semantics import guide_symbol_is_b
 from .skia_lower_ir import lower_sources
 from ..text.font_slots import write_font_embolden
 from ..role_effects import split_transition
-from .skia_role_effects_ir import write_role_effects
+from .skia_role_effects_ir import write_role_effects, write_star_colors
 from .skia_line_band_ir import write_line_band
 from .skia_line_animation_ir import (
     declare_line_animations, is_noise_animation, ordinary_line_animation, project_vertical_line_animations,
@@ -1206,6 +1206,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             write_phase_outlines(final, item.render_line, style_for_line(authored_style, item.line), blur=blur_outlines)
         write_role_effects(final, item, measured.lines[item.track_index],
                            split_phases=split_phases.get(item.track_index, ()), height=kwargs['height'])
+        write_star_colors(final, item, roles)
         if look.karaoke_anim == 'pudding_sing':
             strength = clamp_pudding_strength_pct(look.pudding_strength_pct)
             if strength:

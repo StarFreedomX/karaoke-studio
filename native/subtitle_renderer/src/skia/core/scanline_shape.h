@@ -33,6 +33,7 @@ struct ScanlineShape {
     float fadeAt(int timeMs) const;
     // Gap from the outer reading to both the moving and resting star.
     static constexpr float starGapEm = .044f;
+    static constexpr krok::subtitle::native::RgbaColor guideGold{255, 161, 39, 255};
     float starRadius() const;
     bool guidingStar() const { return kind == Kind::GuidingStar; }
     struct GuideColorAverage {

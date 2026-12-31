@@ -130,6 +130,11 @@ def resolved_wind_direction(value: object, vertical: bool) -> str:
     return ("down" if vertical else "right") if direction == "writing" else direction
 
 # 逐字运动按设置的入退场时长编排。
+STAR_ANIMATIONS = {"entry": "star_drop", "exit": "star_return"}
+StarColorMode = Literal["follow", "follow_before", "follow_after", "role", "color"]
+STAR_ROLE_FIELDS = {f"{kind}_role_name": f"{kind}_color_mode" for kind in STAR_ANIMATIONS.values()}
+STAR_COLOR_FIELDS = tuple(f"{kind}_{key}" for kind in STAR_ANIMATIONS.values()
+                          for key in ("color_mode", "color", "role_name", "color_change_pct"))
 ENTRY_CHARACTER_MOTION_LABELS = {"star_drop": "星光垂落"}
 EXIT_CHARACTER_MOTION_LABELS = {"candle_out": "吹熄烛光", "star_return": "星光回掠"}
 CHARACTER_MOTION_ANIMS: frozenset[str] = frozenset(ENTRY_CHARACTER_MOTION_LABELS | EXIT_CHARACTER_MOTION_LABELS)

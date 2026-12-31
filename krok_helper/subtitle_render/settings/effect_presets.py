@@ -26,6 +26,8 @@ from krok_helper.subtitle_render.domain.role_effects import (
 from krok_helper.subtitle_render.domain.timing import (
     ENTRY_PARTICLE_ANIMS,
     EXIT_PARTICLE_ANIMS,
+    STAR_COLOR_FIELDS,
+    STAR_ROLE_FIELDS,
 )
 from krok_helper.subtitle_render.domain.models import (
     SCANLINE_GLOBAL_ROLE_KEY,
@@ -65,6 +67,7 @@ EFFECT_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
         "wind_exit_direction",
         "burn_entry_direction",
         "burn_exit_direction",
+        *STAR_COLOR_FIELDS,
         "entry_fx",
         "exit_fx",
         "karaoke_anim",
@@ -262,6 +265,7 @@ EFFECT_ROLE_FIELDS: dict[str, tuple[str, str]] = {
     "scanline_role_name": ("scanline_mode", "role"),
     "fx_particle_role_name": ("fx_particle_color_mode", "role"),
     "anim_fx_role_name": ("anim_fx_color_mode", "role"),
+    **{name: (mode, "role") for name, mode in STAR_ROLE_FIELDS.items()},
     "scanline_effect_role_name": ("scanline_effect_color_mode", "role"),
     "volume_role_name": ("volume_appearance_mode", "role"),
     "lit_role_name": ("lit_appearance_mode", "role"),

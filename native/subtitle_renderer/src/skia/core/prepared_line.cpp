@@ -1365,7 +1365,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             if (time < start || time < line.startMs) return std::nullopt;
             if (time >= end) {
                 if (passToExit && time < line.characterMotion->exitStart())
-                    return ScanlineShape::StarSample{line.characterMotion->guideRest(), 1.f, line.scanline.guideEndpoint(true)};
+                    return ScanlineShape::StarSample{line.characterMotion->guideRest(), 1.f, line.scanline.guideEndColor()};
                 return std::nullopt;
             }
             const float attack = line.characterMotion && line.characterMotion->handoff() ? 1.f : float(time - start) / 65.f;

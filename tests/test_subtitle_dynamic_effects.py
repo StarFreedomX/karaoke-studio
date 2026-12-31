@@ -128,6 +128,100 @@ def test_star_drop_and_candles_respect_the_singing_window(binary, print_font, ta
 
 
 @pytest.mark.parametrize("target", ["gpu", "raster"])
+def test_star_colors_follow_the_guide_or_override_each_flight(binary, print_font, target):
+    """灰色歌词配蓝色引路星。单改入场或退场色时，另两段的画面保持不变。"""
+    from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState, PaintFill
+
+    track, style = annotated_lyric("Print Filter Test", "字A字W", [])
+    gray = KaraokeColorState(text=PaintFill(color="#999999"))
+    style = replace(style, post_filter_enabled=False, karaoke_colors=KaraokeColors(before=gray, after=gray),
+                    stroke_width_px=0, entry_anim="star_drop", exit_anim="star_return", exit_fade_ms=2250,
+                    scanline_shape="guiding_star", scanline_color="#0000FF")
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        def draw(look, generation):
+            configure(process, upper_ir(binary, (track, look), 1))
+            return collect(process, [55, 1500, 3400], generation=generation)[0]
+
+        follow = draw(style, 1)
+        red = replace(style, star_drop_color_mode="color", star_drop_color="#FF0000")
+        entry = draw(red, 2)
+        both = draw(replace(red, star_return_color_mode="color", star_return_color="#00FF00"), 3)
+
+    def check_color(frame, channel):
+        pixels = frame[frame[..., 3] > 48, :3].astype(int)
+        # 忽略白色高光和灰色文字，检查星星、拖尾和字上的有色光照。
+        colored = pixels[np.ptp(pixels, axis=1) > 40]
+        assert len(colored) and np.all(colored.argmax(axis=1) == channel)
+
+    for frame in follow:
+        check_color(frame, 2)
+    check_color(entry[0], 0)
+    check_color(both[2], 1)
+    assert np.array_equal(follow[1:], entry[1:])
+    assert np.array_equal(entry[:2], both[:2])
+
+def test_star_color_change_only_affects_multicolor_flights(binary, print_font):
+    """颜色不同才淡化换色。入场、退场各自生效，唱字时的引路星不受影响。"""
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+    from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState, PaintFill
+
+    def role(color):
+        after = KaraokeColorState(text=PaintFill(color=color))
+        return SubtitleStyleScheme(karaoke_colors=KaraokeColors(after=after))
+
+    track, style = annotated_lyric("Print Filter Test", "字A字W", [])
+    line = track.lines[0]
+    chars = [replace(c, role_label="甲" if i < 2 else "乙") for i, c in enumerate(line.chars)]
+    track = replace(track, lines=[replace(line, chars=chars)])
+    style = replace(style, post_filter_enabled=False, entry_anim="star_drop", exit_anim="star_return",
+                    exit_fade_ms=2250, scanline_shape="guiding_star", scanline_mode="follow_after")
+    with SkiaRendererProcess(binary, selection=selection("raster")) as process:
+        def draw(generation, entry, exit_, second="#00AAFF"):
+            look = replace(style, custom_style_schemes={"甲": role("#FF2244"), "乙": role(second)},
+                           star_drop_color_change_pct=entry, star_return_color_change_pct=exit_)
+            configure(process, upper_ir(binary, (track, look), 1))
+            return collect(process, [55, 1500, 3400], generation=generation)[0]
+
+        warm = draw(1, 0, 0)
+        full = draw(2, 100, 100)
+        mixed = draw(3, 30, 100)
+        assert np.array_equal(warm[1], full[1]) and np.array_equal(mixed[1:], full[1:])
+        assert not np.array_equal(warm[2], full[2])
+        assert all(not np.array_equal(mixed[0], other[0]) for other in (warm, full))
+        assert np.array_equal(draw(4, 0, 0, "#FF2244"), draw(5, 100, 100, "#FF2244"))
+
+def test_star_sources_are_independent_of_the_active_guide(binary, print_font):
+    """主唱由红变绿，空格不参与取色。引路星是蓝色，合唱的唱后色为紫色。"""
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+    from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState, PaintFill
+
+    def ink(color):
+        return KaraokeColorState(text=PaintFill(color=color))
+
+    track, style = annotated_lyric("Print Filter Test", " 字 字", [])
+    line = track.lines[0]
+    chars = [replace(c, role_label="主唱") if c.text.strip() else c for c in line.chars]
+    track = replace(track, lines=[replace(line, chars=chars)])
+    lead = SubtitleStyleScheme(karaoke_colors=KaraokeColors(before=ink("#FF0000"), after=ink("#00FF00")))
+    chorus = SubtitleStyleScheme(karaoke_colors=KaraokeColors(before=ink("#FFFFFF"), after=ink("#FF00FF")))
+    style = replace(style, post_filter_enabled=False, entry_anim="star_drop", exit_anim="star_return",
+                    exit_fade_ms=2250, scanline_shape="guiding_star", scanline_color="#0000FF",
+                    custom_style_schemes={"主唱": lead, "合唱": chorus})
+    with SkiaRendererProcess(binary, selection=selection("raster")) as process:
+        def draw(generation, **changes):
+            configure(process, upper_ir(binary, (track, replace(style, **changes)), 1))
+            return collect(process, [55, 1500, 3400], generation=generation)[0]
+
+        lyrics = draw(1, star_drop_color_mode="follow_before", star_return_color_mode="follow_after")
+        reference = draw(2, star_drop_color_mode="color", star_drop_color="#FF0000",
+                         star_return_color_mode="color", star_return_color="#00FF00")
+        borrowed = draw(3, star_drop_color_mode="role", star_drop_role_name="合唱")
+        purple = draw(4, star_drop_color_mode="color", star_drop_color="#FF00FF")
+    assert np.array_equal(lyrics, reference)
+    assert np.array_equal(borrowed, purple)
+    assert not np.array_equal(lyrics[0], borrowed[0]) and np.array_equal(lyrics[1], borrowed[1])
+
+@pytest.mark.parametrize("target", ["gpu", "raster"])
 def test_pulse_moves_ink_near_the_sweeping_front(binary, print_font, target):
     """能量脉冲要能改变局部笔画轮廓，保留原有扫色与远离锋面的笔画。"""
     track, base = annotated_lyric("Print Filter Test", "字A字W字i", [(0, "aA"), (2, "Wi"), (4, "fi")])

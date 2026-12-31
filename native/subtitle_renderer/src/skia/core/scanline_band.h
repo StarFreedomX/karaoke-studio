@@ -43,9 +43,14 @@ struct ScanlineBand {
         if (guideColors.empty()) return std::nullopt;
         return guideColors[index];
     }
-    std::optional<SkColor> guideEndpoint(bool end) const {
+    SkColor starColor(std::size_t index) const {
+        if (!guideColors.empty()) return guideColors[index];
+        const auto& c = shape.guidingStar() ? shape.outer : ScanlineShape::guideGold;
+        return SkColorSetARGB(c.alpha, c.red, c.green, c.blue);
+    }
+    std::optional<SkColor> guideEndColor() const {
         if (guideColors.empty()) return std::nullopt;
-        return end ? guideColors.back() : guideColors.front();
+        return guideColors.back();
     }
 
     bool repaintsGlyphs() const { return !image || image->showBand; }

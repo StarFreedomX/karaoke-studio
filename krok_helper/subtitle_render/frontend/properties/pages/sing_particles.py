@@ -24,14 +24,19 @@ from ..text import PropertyPopover, add_choice, bind, t
 from .timing import timing_spin
 
 
-FX_PARTICLE_COLOR_MODE_OPTIONS = (
-    ("自带颜色", "sakura"),
-    ("自选颜色", "color"),
-    ("跟随歌词 · 唱前唱后混合", "follow_mix"),
+_LYRIC_COLOR_OPTIONS = (
     ("跟随歌词 · 唱前颜色", "follow_before"),
     ("跟随歌词 · 唱后颜色", "follow_after"),
     ("借用角色颜色", "role"),
 )
+_CUSTOM_COLOR = ("自选颜色", "color")
+FX_PARTICLE_COLOR_MODE_OPTIONS = (
+    ("自带颜色", "sakura"),
+    _CUSTOM_COLOR,
+    ("跟随歌词 · 唱前唱后混合", "follow_mix"),
+    *_LYRIC_COLOR_OPTIONS,
+)
+STAR_COLOR_MODE_OPTIONS = (("跟随引路星", "follow"), *_LYRIC_COLOR_OPTIONS, _CUSTOM_COLOR)
 
 FX_PARTICLE_LAYER_OPTIONS = (
     ("仅实色", "solid"),
@@ -153,6 +158,55 @@ class ParticleExtras(PushButton):
         self._sync_checks()
 
 
+def _color_source_controls(parent, options, change_mode, change_role):
+    mode = WheelFocusedComboBox(parent)
+    compact_property_control(mode)
+    for label, value in options:
+        add_choice(mode, label, value)
+    mode.currentIndexChanged.connect(lambda: change_mode(mode.currentData()))
+    role = WheelFocusedComboBox(parent)
+    compact_property_control(role)
+    bind(role.setToolTip, "使用所选角色的颜色；在「角色」里修改后，这里同步变化。")
+    role.currentIndexChanged.connect(lambda: change_role(role.currentData()))
+    return mode, role
+
+class StarColorFields:
+    """星光与粒子共用颜色来源和角色选择。每个阶段各有一个色号和角色。"""
+
+    def __init__(self, group: EffectGroup, kind: str, host) -> None:
+        self.kind = kind
+        self.group = group
+        self._host = host
+        self.mode, self.role = _color_source_controls(
+            group, STAR_COLOR_MODE_OPTIONS,
+            lambda mode: host._update_style(**{f"{kind}_color_mode": mode}),
+            lambda role: host._update_style(**{f"{kind}_role_name": role}),
+        )
+        bind(self.mode.setToolTip, "跟随引路星时，未启用引路星的行使用星星自带的金色。")
+        self.color = host._global_color_button(f"{kind}_color", getattr(host._style, f"{kind}_color"))
+        group.add("颜色来源", self.mode)
+        group.add("角色", self.role)
+        group.add("颜色", self.color)
+        self.change = CanvasSliderSpinBox(timing_spin(0, 100, suffix="%"), group)
+        self.change.set_slider_range(0, 100)
+        self.change.valueChanged.connect(
+            lambda value: host._update_style(**{f"{kind}_color_change_pct": value}))
+        bind(self.change.setToolTip, "星星飞过多种颜色时，0% 保持暖白，100% 完全跟随所选颜色。只有一种颜色时保持原色。")
+        group.add("换色程度", self.change)
+
+    def refresh(self, style) -> None:
+        mode = getattr(style, f"{self.kind}_color_mode")
+        with QSignalBlocker(self.mode):
+            self.mode.setCurrentIndex(self.mode.findData(mode))
+        self.color.set_color(getattr(style, f"{self.kind}_color"))
+        self.color.setVisible(mode == "color")
+        with QSignalBlocker(self.change):
+            self.change.setValue(getattr(style, f"{self.kind}_color_change_pct"))
+        self.change.setVisible(mode not in ("role", "color"))
+        self.role.setVisible(mode == "role")
+        if mode == "role":
+            self._host._refresh_role_source_combo(self.role, getattr(style, f"{self.kind}_role_name") or "")
+
 def make_particle_controls(
     host: Any, section: QWidget, *, spin_factory: Callable[..., Any] = timing_spin,
 ) -> None:
@@ -160,25 +214,11 @@ def make_particle_controls(
     bind(host._fx_above_check.setText, "从文字上方出现")
     bind(host._fx_above_check.setToolTip, "唱字粒子和附加粒子从歌词及注音上方出现，竖排时从左侧出现。月牙始终在文字外侧。")
     host._fx_above_check.toggled.connect(lambda checked: host._update_style(fx_particle_above_text=checked))
-    host._fx_particle_mode_combo = WheelFocusedComboBox(section)
-    compact_property_control(host._fx_particle_mode_combo)
-    for label, value in FX_PARTICLE_COLOR_MODE_OPTIONS:
-        add_choice(host._fx_particle_mode_combo, label, value)
+    host._fx_particle_mode_combo, host._fx_particle_role_combo = _color_source_controls(
+        section, FX_PARTICLE_COLOR_MODE_OPTIONS, host._on_fx_color_mode_changed, host._on_fx_role_name_changed,
+    )
     bind(host._fx_particle_mode_combo.setToolTip, "自带颜色：每种粒子原本的两种颜色；自选颜色：两种颜色随机混合，选成相同就是单色；"
         "跟随歌词：使用所在行唱前、唱后的颜色；借用角色颜色：使用所选角色的颜色。")
-    host._fx_particle_mode_combo.currentIndexChanged.connect(
-        lambda _index: host._on_fx_color_mode_changed(
-            host._fx_particle_mode_combo.currentData()
-        )
-    )
-    host._fx_particle_role_combo = WheelFocusedComboBox(section)
-    compact_property_control(host._fx_particle_role_combo)
-    bind(host._fx_particle_role_combo.setToolTip, "使用所选角色的颜色；在「角色」里修改后，这里同步变化。")
-    host._fx_particle_role_combo.currentIndexChanged.connect(
-        lambda _index: host._on_fx_role_name_changed(
-            host._fx_particle_role_combo.currentData()
-        )
-    )
     host._fx_particle_layers_combo = WheelFocusedComboBox(section)
     compact_property_control(host._fx_particle_layers_combo)
     for label, value in FX_PARTICLE_LAYER_OPTIONS:

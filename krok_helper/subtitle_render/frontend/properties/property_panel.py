@@ -263,7 +263,7 @@ from krok_helper.subtitle_render.domain.models import (
     resolve_lit_bpm_timing,
     resolve_volume_appearance,
 )
-from krok_helper.subtitle_render.domain.timing import TimingTrack
+from krok_helper.subtitle_render.domain.timing import STAR_ROLE_FIELDS, TimingTrack
 from krok_helper.subtitle_render.settings.effect_presets import (
     EffectPreset,
     InMemoryEffectPresetLibrary,
@@ -7482,18 +7482,16 @@ class PropertyPanel(ParticleControls, QWidget):
             changes["scanline_role_name"] = (
                 role_names[0] if role_names else SCANLINE_GLOBAL_ROLE_KEY
             )
-        # 三类粒子颜色「复用配色方案」同理补默认来源（悬空时渲染端回退
-        # 备用颜色，但 UI 不留空选择）。
+        # 粒子和星光第一次借用角色颜色时，直接选中一个有效来源。
         role_names = [
             name
             for name in self._role_controller.names
             if name not in {TITLE_SCHEME_NAME, SCANLINE_GLOBAL_ROLE_KEY}
         ]
-        for target_fields in PARTICLE_TARGET_FIELDS.values():
-            mode_field = target_fields.get("mode")
-            name_field = target_fields.get("role")
-            if not mode_field or not name_field:
-                continue
+        for name_field, mode_field in (
+            *((fields["role"], fields["mode"]) for fields in PARTICLE_TARGET_FIELDS.values()),
+            *STAR_ROLE_FIELDS.items(),
+        ):
             if (
                 changes.get(mode_field) == "role"
                 and name_field not in changes

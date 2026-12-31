@@ -229,6 +229,43 @@ def test_section_edges_and_direction_stay_with_their_effect(panel):
     assert panel._section_edge_check.isVisible() and not panel._entry_section.more.button.toolTip()
 
 
+def test_star_colors_survive_switching_modes_and_reopening_the_project(panel):
+    """入退场单独保存颜色来源，切到借用角色后仍能取回原来的自选色。"""
+    panel.set_style(style_from_dict({"entry_anim": "star_drop", "exit_anim": "star_return",
+                                     "anim_fx_color_mode": "color", "anim_fx_color": "#55AAFF"}))
+    panel.set_roles(["主唱", "合唱"])
+    controls = panel._effect_board.star_colors
+    for key, color in (("entry", "#FF0099"), ("exit", "#00CC66")):
+        click_tile(panel, key)
+        fields = controls[key]
+        assert fields.mode.isVisible() and fields.mode.currentData() == "follow"
+        assert not fields.color.isVisible()
+        assert fields.change.isVisible() and fields.change.value() == 0
+        fields.change.setValue(30 if key == "entry" else 80)
+        fields.mode.setCurrentIndex(fields.mode.findData("color"))
+        assert fields.color.isVisible() and not fields.change.isVisible()
+        fields.color.colorEntered.emit(color)
+
+    # 退场改用角色配色。入场和普通粒子的颜色不应跟着改。
+    exit_fields = controls["exit"]
+    exit_fields.mode.setCurrentIndex(exit_fields.mode.findData("role"))
+    assert exit_fields.role.isVisible() and not exit_fields.color.isVisible() and not exit_fields.change.isVisible()
+    exit_fields.role.setCurrentIndex(exit_fields.role.findData("合唱"))
+    saved = style_to_dict(panel.subtitle_style)
+    panel.set_style(Style())
+    panel.set_style(style_from_dict(saved))
+    assert exit_fields.mode.currentData() == "role" and exit_fields.role.currentData() == "合唱"
+    assert panel.subtitle_style.anim_fx_color_mode == "color" and panel.subtitle_style.anim_fx_color == "#55AAFF"
+    exit_fields.mode.setCurrentIndex(exit_fields.mode.findData("color"))
+    assert controls["exit"].color.color == "#00CC66"
+    click_tile(panel, "entry")
+    assert controls["entry"].color.isVisible() and controls["entry"].color.color == "#FF0099"
+    for key, mode, value in (("entry", "follow_before", 30), ("exit", "follow_after", 80)):
+        click_tile(panel, key)
+        fields = controls[key]
+        fields.mode.setCurrentIndex(fields.mode.findData(mode))
+        assert fields.change.isVisible() and fields.change.value() == value
+
 def test_zoom_settings_show_when_either_direction_uses_them(panel):
     click_tile(panel, "sing")
     assert not panel._zoom_pulse_peak_control.isVisible()

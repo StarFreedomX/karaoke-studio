@@ -75,6 +75,8 @@ from krok_helper.subtitle_render.domain.timing import (
     post_filters_from_payload,
     post_filters_to_payload,
     VISUAL_DIRECTION_DEFAULTS,
+    STAR_ROLE_FIELDS,
+    StarColorMode,
     VISUAL_EXIT_LABELS,
     ENTRY_CHARACTER_MOTION_LABELS,
     EXIT_CHARACTER_MOTION_LABELS,
@@ -1594,6 +1596,16 @@ class Style:
 
     exit_fade_ms: int = 300
     """退场动画时长；在显示窗口结束前开始。"""
+
+    # follow 只跟随引路星。入场、退场分别保留上次的角色和自选色。
+    star_drop_color_mode: StarColorMode = field(default="follow", kw_only=True)
+    star_drop_color: str = field(default="#FFA127", kw_only=True)
+    star_drop_role_name: str | None = field(default=None, kw_only=True)
+    star_drop_color_change_pct: int = field(default=0, kw_only=True)
+    star_return_color_mode: StarColorMode = field(default="follow", kw_only=True)
+    star_return_color: str = field(default="#FFA127", kw_only=True)
+    star_return_role_name: str | None = field(default=None, kw_only=True)
+    star_return_color_change_pct: int = field(default=0, kw_only=True)
 
     wind_exit_direction: str = VISUAL_DIRECTION_DEFAULTS["wind_exit_direction"]
     """风化退场的碎屑飘散方向；保留原有工程键和构造参数位置。"""
@@ -3554,7 +3566,11 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             changes[key] = extra_singing_particles(value, payload.get("sing_fx", "none"))
         elif key in PARTICLE_FIELDS:
             changes[key] = particle_setting(key, value)
-        elif key in {"anim_fx_color", "anim_fx_color2",
+        elif key in {"star_drop_color_change_pct", "star_return_color_change_pct"}:
+            changes[key] = max(0, min(100, _int_value(value, 0)))
+        elif key in {"star_drop_color_mode", "star_return_color_mode"}:
+            changes[key] = value if value in get_args(StarColorMode) else "follow"
+        elif key in {"star_drop_color", "star_return_color", "anim_fx_color", "anim_fx_color2",
                      "scanline_effect_color", "scanline_effect_color2"}:
             changes[key] = (
                 value
@@ -3582,7 +3598,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 }
                 else defaults.anim_fx_color_mode
             )
-        elif key in {"anim_fx_role_name", "scanline_effect_role_name"}:
+        elif key in {"anim_fx_role_name", "scanline_effect_role_name", *STAR_ROLE_FIELDS}:
             parsed_role_name = str(value).strip() if value else ""
             changes[key] = parsed_role_name or None
         elif key == "anim_fx_color_layers":
@@ -5183,6 +5199,7 @@ def remap_particle_role_reference(
     for name_field, mode_field, fallback_mode in (
         ("fx_particle_role_name", "fx_particle_color_mode", "color"),
         ("anim_fx_role_name", "anim_fx_color_mode", "sakura"),
+        *((name, mode, "follow") for name, mode in STAR_ROLE_FIELDS.items()),
     ):
         name = getattr(style, name_field, None)
         if name is None or name not in mapping:
@@ -5190,7 +5207,8 @@ def remap_particle_role_reference(
         target = mapping.get(name)
         if target is None:
             changes[name_field] = None
-            changes[mode_field] = fallback_mode
+            if name_field not in STAR_ROLE_FIELDS or getattr(style, mode_field) == "role":
+                changes[mode_field] = fallback_mode
         else:
             changes[name_field] = target
     schemes = {}

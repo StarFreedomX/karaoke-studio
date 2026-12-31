@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <string_view>
 
+#include <QtGui/QColor>
 #include <QtGui/QImageReader>
 #include <map>
 namespace krok::subtitle::native {
@@ -83,6 +84,25 @@ namespace {
 
 std::uint32_t argb(const RgbaColor& c) {
     return (std::uint32_t(c.alpha) << 24) | (std::uint32_t(c.red) << 16) | (std::uint32_t(c.green) << 8) | c.blue;
+}
+
+// One color covers a uniform source. Mixed roles use per-cell colors in
+// source order. Reverse the colors with the cells before making role slices.
+std::vector<SkColor> starColors(const QJsonValue& value, int count, bool reverse) {
+    if (value.isUndefined()) return {};
+    const auto read = [](const QJsonValue& v) {
+        const auto color = QColor::fromString(v.toString());
+        if (!color.isValid()) throw BackendError("Skia 星光颜色无效");
+        return color.rgba();
+    };
+    if (value.isString()) return std::vector<SkColor>(count, read(value));
+    const auto list = value.toArray();
+    if (!value.isArray() || list.size() != count) throw BackendError("Skia 星光颜色无效");
+    std::vector<SkColor> colors;
+    colors.reserve(count);
+    for (const auto& item : list) colors.push_back(read(item));
+    if (reverse) std::ranges::reverse(colors);
+    return colors;
 }
 
 // Reuse the body paint resolved for the active role, including its gradient
@@ -341,6 +361,13 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                                                       line.endMs, prepared);
         const bool hasCharacterMotion = prepared.characterMotion.active();
         if (hasCharacterMotion || source.contains("role_effects")) {
+            prepared.characterMotion.dropColors = starColors(source.value("star_drop_color"), cells.size(), line.wipeReverse);
+            prepared.characterMotion.returnColors = starColors(source.value("star_return_color"), cells.size(), line.wipeReverse);
+            const auto change = [&](const char* key) {
+                return std::clamp(source.value(key).toInt(), 0, 100) / 100.f;
+            };
+            prepared.characterMotion.dropChange = change("star_drop_color_change_pct");
+            prepared.characterMotion.returnChange = change("star_return_color_change_pct");
             prepared.characterMotion.fontPx = style.fontSize;
             prepared.characterMotion.stacked = original.value("page_line_count").toInt() > 1;
             prepared.characterMotion.lowerLane = original.value("layout_lane").toInt(line.lane) > 0;
@@ -664,7 +691,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                     style.scanlineShape, base, style.scanlineWidth, style.fontSize,
                     line.displayWindows[0].startMs, line.displayWindows[0].endMs, lastCharEnd);
                 if (style.scanlineMode == "default" && prepared.scanline.shape.guidingStar()) {
-                    prepared.scanline.shape.outer = {255, 161, 39, 255};
+                    prepared.scanline.shape.outer = ::subtitle::skia::ScanlineShape::guideGold;
                     prepared.scanline.shape.inner = {255, 226, 131, 255};
                 } else if (style.scanlineMode == "default") {
                     const bool flame = style.scanlineShape == "flame";
@@ -1184,6 +1211,11 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 for (auto& index : group.cells) index = last - index;
             std::reverse(prepared.cellShadows.begin(), prepared.cellShadows.end());
         }
+        // A custom color can have the same RGB as the built-in gold.
+        prepared.characterMotion.guideUsesGold = !prepared.scanline.shape.guidingStar() || style.scanlineMode == "default";
+        // Resolve in singing order before slicing the line into independent role animations.
+        prepareGuideColors(prepared, line, gradientScanlineRole ? &style.scanlineRolePaint : nullptr,
+                           roleGradient, rolePaintBounds ? rolePaintBounds->outlinePad : 0.f, canvasBounds);
         // Automatic motion and paint must resolve to the same visible cell.
         const bool automaticVolume = style.volumeAppearanceMode == "auto"
             || (style.volumeAppearanceMode == "role" && !projected.volumeDecorStyle);
@@ -1200,8 +1232,6 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                     !scene::skiaParticleKindForTransition(QString::fromStdString(role.exit.effect), false).isEmpty();
         }
         attachGlassShapes(prepared);
-        prepareGuideColors(prepared, line, gradientScanlineRole ? &style.scanlineRolePaint : nullptr,
-                           roleGradient, rolePaintBounds ? rolePaintBounds->outlinePad : 0.f, canvasBounds);
         out.lines.push_back(std::move(prepared));
     }
     return out;

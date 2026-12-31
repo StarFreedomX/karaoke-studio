@@ -211,7 +211,7 @@ SkV3 CharacterMotion::candleTintClock(Frame frame) {
 void CharacterMotion::drawCandleGlow(SkCanvas& canvas, Frame frame, const Glyph& cell) const {
     if (!cell.wick) return;
     glow(canvas, {cell.ink.centerX(), cell.ink.centerY() - .11f * em_},
-         .94f * em_, .70f * cell.heat(frame), 0xfff89828);
+         .94f * em_, .70f * cell.heat(frame), 0xfff89828, {1.f, .97f, .78f, .92f});
 }
 
 void CharacterMotion::drawCandles(SkCanvas& canvas, Frame frame) const {

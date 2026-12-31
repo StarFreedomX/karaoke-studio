@@ -18,6 +18,10 @@ struct CharacterMotionSpec {
     int entryMs = 0, exitMs = 0;
     float fontPx = 0;
     bool stacked = false, lowerLane = false;
+    // An empty palette follows the guide. Otherwise one color per cell, in singing order.
+    std::vector<SkColor> dropColors, returnColors;
+    float dropChange = 0.f, returnChange = 0.f;
+    bool guideUsesGold = true;
 
     bool active() const { return entryMs > 0 || exitMs > 0; }
     bool usesStar() const {
@@ -68,6 +72,8 @@ private:
         SkRect ink;
         SkRect bounds;
         std::optional<SkPoint> wick;
+        float center = 0.f;
+        SkColor dropColor = SK_ColorWHITE, returnColor = SK_ColorWHITE;
         float release = 0.f;
         float cue = 0.f;
         CharacterTransformState transform(float opacity, float dx, float dy, float rotation, float scale = 1.f) const;
@@ -77,15 +83,22 @@ private:
     static float unit(float x);
     static float ease(float start, float end, float x);
     static float variation(int index);
-    static constexpr SkColor goldGlow = 0xffffa72b;
-    static void glow(SkCanvas&, SkPoint, float radius, float opacity, SkColor color = goldGlow);
+    static void glow(SkCanvas&, SkPoint, float radius, float opacity, SkColor color,
+                     SkColor4f core = {1.f, 1.f, 1.f, .92f});
     float along(float x) const { return reverse_ ? -x : x; }
 
     void prepareStars(const ResolvedLine&, int done);
-    std::optional<SkColor> dropColor(float time) const;
-    std::optional<SkColor> returnColor(float progress) const;
+    SkColor flightColor(float x, SkColor Glyph::*color) const;
+    struct StarPalette {
+        bool gold = false;
+        float change = 1.f;
+    };
+    std::optional<SkColor> dropColor(float time, float x) const;
+    std::optional<SkColor> returnColor(float progress, float x) const;
+    SkColor warmReturn(float progress) const;
     bool longEntry() const { return timing_.longEntry(); }
-    static void sparkle(SkCanvas&, SkPoint, float radius, float opacity, std::optional<SkColor> color = {});
+    static void sparkle(SkCanvas&, SkPoint, float radius, float opacity, std::optional<SkColor> color,
+                        float strength = 1.f);
     static float returnEase(float u);
     static float returnBandOpacity(float progress);
     CharacterTransformState dropPose(Frame, std::size_t index) const;
@@ -112,9 +125,10 @@ private:
     void drawCandles(SkCanvas&, Frame) const;
 
     std::vector<Glyph> glyphs_;
-    sk_sp<SkShader> exitCues_;
+    sk_sp<SkShader> exitCues_, exitColors_;
     ScanlineShape star_;
-    std::optional<SkColor> entryStarColor_, returnStarColor_;
+    StarPalette dropPalette_, returnPalette_;
+    SkColor guideStart_ = SK_ColorWHITE, guideEnd_ = SK_ColorWHITE;
     float em_, first_ = 0, last_ = 0, top_ = 0, bottom_ = 0, restingY_ = 0;
     float textEdge_ = 0.f;
     Timing timing_;

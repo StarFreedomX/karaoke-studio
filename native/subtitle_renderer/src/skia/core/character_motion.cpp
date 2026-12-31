@@ -25,10 +25,11 @@ float CharacterMotion::variation(int index) {
     return v - std::floor(v);
 }
 
-void CharacterMotion::glow(SkCanvas& canvas, SkPoint point, float radius, float opacity, SkColor color) {
+void CharacterMotion::glow(SkCanvas& canvas, SkPoint point, float radius, float opacity, SkColor color, SkColor4f core) {
+    const auto rgb = SkColor4f::FromColor(color);
+    opacity *= rgb.fA;
     if (opacity <= 0.f) return;
-    auto rgb = SkColor4f::FromColor(color);
-    const SkColor4f colors[] = {{1.f, .97f, .78f, .92f}, {rgb.fR, rgb.fG, rgb.fB, .60f},
+    const SkColor4f colors[] = {core, {rgb.fR, rgb.fG, rgb.fB, .60f},
                                 {rgb.fR, rgb.fG, rgb.fB, .19f}, {rgb.fR, rgb.fG, rgb.fB, 0.f}};
     const float stops[] = {0.f, .22f, .51f, 1.f};
     SkPaint brush;
@@ -80,31 +81,38 @@ CharacterMotion::CharacterMotion(const ResolvedLine& line, float starEdge)
     if (timing_.exitMs) {
         // Map positions on the writing axis to exit cues once. A short
         // blend at each cell boundary keeps shared outlines and halos seamless.
-        std::vector<SkColor4f> times;
+        std::vector<SkColor4f> times, colors;
         std::vector<float> stops;
         times.reserve(2 * glyphs_.size());
         stops.reserve(2 * glyphs_.size());
-        const auto add = [&](float pos, float delay) {
-            times.push_back({0.f, 0.f, 0.f, delay});
+        const bool tint = timing_.starReturn && returnPalette_.change > 0.f;
+        if (tint) colors.reserve(2 * glyphs_.size());
+        const auto add = [&](float pos, const Glyph& glyph) {
+            times.push_back({0.f, 0.f, 0.f, glyph.cue});
+            if (tint)
+                colors.push_back(SkColor4f::FromColor(glyph.returnColor));
             stops.push_back(pos);
         };
-        add(0.f, glyphs_.front().cue);
+        add(0.f, glyphs_.front());
         float previous = 0.f;
         for (std::size_t i = 0; i < glyphs_.size(); ++i) {
             const auto& cell = line.cells[i];
             const float center = along(vertical_ ? (cell.top + cell.bottom) * .5f : (cell.left + cell.right) * .5f);
             const float pos = std::clamp((center - first_) / (last_ - first_), previous, 1.f);
             if (i > 0 && pos > previous) {
-                add(std::lerp(previous, pos, .32f), glyphs_[i - 1].cue);
-                add(std::lerp(previous, pos, .68f), glyphs_[i].cue);
+                add(std::lerp(previous, pos, .32f), glyphs_[i - 1]);
+                add(std::lerp(previous, pos, .68f), glyphs_[i]);
             }
             previous = pos;
         }
-        add(1.f, glyphs_.back().cue);
+        add(1.f, glyphs_.back());
         const auto point = [&](float p) { return vertical_ ? SkPoint{0, along(p)} : SkPoint{along(p), 0}; };
         const SkPoint axis[] = {point(first_), point(last_)};
         exitCues_ = SkShaders::LinearGradient(axis,
             SkGradient({times, stops, SkTileMode::kClamp}, SkGradient::Interpolation{}));
+        if (!colors.empty())
+            exitColors_ = SkShaders::LinearGradient(axis,
+                SkGradient({colors, stops, SkTileMode::kClamp}, SkGradient::Interpolation{}));
     }
 }
 
@@ -170,6 +178,8 @@ sk_sp<SkImageFilter> CharacterMotion::exitTint(Frame frame) const {
         SkString code(R"(
         uniform shader ink;
         uniform shader cues;
+        uniform shader starColors;
+        uniform float starChange;
         uniform float3 clock;
         half4 main(float2 p) {
             half4 src = ink.eval(p);
@@ -200,6 +210,8 @@ sk_sp<SkImageFilter> CharacterMotion::exitTint(Frame frame) const {
     }();
     SkRuntimeShaderBuilder filter(effect);
     filter.child("cues") = exitCues_;
+    filter.child("starColors") = exitColors_ ? exitColors_ : exitCues_;
+    filter.uniform("starChange") = returnPalette_.change;
     filter.uniform("clock") = timing_.starReturn ? returnTintClock(frame) : candleTintClock(frame);
     return SkImageFilters::RuntimeShader(filter, 0.f, "ink", nullptr);
 }

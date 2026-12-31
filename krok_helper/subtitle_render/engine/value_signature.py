@@ -9,7 +9,7 @@ from typing import Hashable
 from krok_helper.subtitle_render.domain.models import (
     SHADOW_BEFORE_FIELDS, STROKE_BLUR_FIELDS, STROKE_BEFORE_BLUR_FIELDS,
 )
-from krok_helper.subtitle_render.domain.timing import GuideSymbol
+from krok_helper.subtitle_render.domain.timing import GuideSymbol, STAR_COLOR_FIELDS
 from krok_helper.subtitle_render.engine.layout.layout_context import _LAYOUT_PASS
 from krok_helper.subtitle_render.engine.render_progress import yield_to_gui
 
@@ -110,6 +110,7 @@ _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FI
     "wind_exit_direction",
     "burn_entry_direction",
     "burn_exit_direction",
+    *STAR_COLOR_FIELDS,
     "scanline_effect",
     "scanline_effect_size_pct",
     "scanline_effect_count",

@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QVBoxLayout, QWidg
 
 from krok_helper.subtitle_render.domain.models import TITLE_SCHEME_NAME
 from krok_helper.subtitle_render.domain.timing import (
-    ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, TimingTrack, visual_direction_field,
+    ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, STAR_ANIMATIONS, TimingTrack, visual_direction_field,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.settings.preferences import EffectViewPreferences
@@ -25,6 +25,7 @@ from ..controls.skia_thumbnail_service import SkiaThumbnailService
 from ..controls.stage_lyrics import StageLyric, has_lyric, line_lyric, line_text, sample_lyric
 from ..text import bind, t
 from .cell_effects import ImageFields, MotionFields, WipeShineField, wave_field
+from .sing_particles import StarColorFields
 from .effect_lines import EffectScopeBar, LineEffectEditor
 from .effect_roles import RoleEffectEditor
 from .post_filter_stack import POST_FILTER_TRIGGER_OPTIONS, post_filter_stack_label
@@ -108,6 +109,10 @@ class EffectBoard(QWidget):
         self.motion = {
             key: MotionFields(sections[key].groups["样式"], key, host._update_style)
             for key in ("entry", "sing", "exit")
+        }
+        self.star_colors = {
+            key: StarColorFields(sections[key].groups["星光颜色"], kind, host)
+            for key, kind in STAR_ANIMATIONS.items()
         }
         self.wave = wave_field(sections["sing"].groups["样式"], host._update_style)
         self.shine = WipeShineField(sections["sing"].groups["双道反光"], host._update_style)
@@ -505,12 +510,12 @@ class EffectBoard(QWidget):
             self._refresh_roles()
             self._place_pinned()
             return
-        self._sync_cell_fields()
         counts = self._line_counts()
+        needed = self._inherited_parameters(counts)
+        self._sync_cell_fields(needed)
         self._sync_choice_switches()
         self._place_edges()
         self._place_directions()
-        needed = self._inherited_parameters(counts)
         self._place_particles(needed)
         self._sync_sing(needed)
         if self._editing_lines():
@@ -525,12 +530,18 @@ class EffectBoard(QWidget):
             # 逐行设置优先于这里的值，先说清楚哪些行不会跟着变。
             bind(section.note.setText, "{count} 行歌词单独设置" if count else "", count=count)
 
-    def _sync_cell_fields(self) -> None:
+    def _sync_cell_fields(self, inherited: set[str] | None = None) -> None:
         host = self._host
         style = host._style
         for key, combo in self._choices.items():
-            edge = getattr(style, "section_head_anim" if key == "entry" else "section_tail_anim")
-            self.motion[key].refresh(style, combo.currentData(), edge if style.section_edge_anim_enabled else None)
+            edge = None
+            if style.section_edge_anim_enabled:
+                edge = style.section_head_anim if key == "entry" else style.section_tail_anim
+            self.motion[key].refresh(style, combo.currentData(), edge)
+            star = self.star_colors[key]
+            if inherited is not None:
+                star.group.setVisible(star.kind in (combo.currentData(), edge) or star.kind in inherited)
+            star.refresh(style)
         self.motion["sing"].refresh(style, host._karaoke_anim_combo.currentData(),
                                     host._reverse_karaoke_anim_combo.currentData())
         self.wave.refresh(style.wave_pct)
@@ -596,6 +607,9 @@ class EffectBoard(QWidget):
             fx = scheme.role_effects
             if fx is None:
                 continue
+            for effect in (fx.entry, fx.exit):
+                if effect in STAR_ANIMATIONS.values():
+                    needed.add(effect)
             if fx.entry in ENTRY_PARTICLE_ANIMS:
                 needed.add("entry")
             if fx.exit in EXIT_PARTICLE_ANIMS:

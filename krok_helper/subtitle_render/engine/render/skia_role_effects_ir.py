@@ -1,10 +1,13 @@
 """把已排好的角色区间交给预览和导出，沿用同一组单元下标和唱词时钟。"""
 
+from dataclasses import replace
+
 from ..fx.particles import particle_paint_spec, particle_solid_color, particle_speed_factor
 from ..layout.line.skia_geometry import role_image_rect, write_horizontal_pivots
 from ...domain.effect_catalog import CELL_SINGING, CELL_TRANSITIONS
 from ...domain.models import SCANLINE_GLOBAL_ROLE_KEY, scanline_px_for_output
 from ...domain.role_effects import SING_PARAMETERS
+from ...domain.timing import STAR_ANIMATIONS
 from ..role_effects import effects_for_role, role_duration_in_window, role_runs, singing_particle_style
 from ..style.style_semantics import style_for_role_in_layout
 
@@ -33,6 +36,34 @@ def _drop(look, run, overrides):
         drop['life_ms'] = sorted((lo, hi))
     return drop
 
+
+def write_star_colors(final, item, roles):
+    """星光跟随引路星时由渲染器按飞行位置取色，其他来源沿用粒子的实色解析。"""
+    look = item.animation_style
+    for phase, kind in STAR_ANIMATIONS.items():
+        key = f'{kind}_color'
+        mode = getattr(look, f'{key}_mode')
+        change = getattr(look, f'{key}_change_pct')
+        if mode == 'follow' and not change:
+            continue
+        if (final.get(f'visual_{phase}', {}).get('kind') != kind
+                and not any(run.get(phase, {}).get('effect') == kind for run in final.get('role_effects', ()))):
+            continue
+        if change and mode not in ('color', 'role'):
+            final[f'{key}_change_pct'] = change
+        if mode == 'follow':
+            continue
+        if mode == 'color':
+            final[key] = getattr(look, key)
+            continue
+        source = replace(look, fx_particle_color_mode=mode, fx_particle_color=getattr(look, key),
+                         fx_particle_role_name=getattr(look, f'{kind}_role_name') or SCANLINE_GLOBAL_ROLE_KEY)
+        base = particle_solid_color(source)
+        if mode == 'role' or not roles:
+            final[key] = base
+            continue
+        by_role = {name: particle_solid_color(source, role) for name, role in roles.items()}
+        final[key] = [by_role.get(char.role_label, base) for char in item.render_line.chars]
 
 def _parameter(fx, look, key):
     value = getattr(fx, key)

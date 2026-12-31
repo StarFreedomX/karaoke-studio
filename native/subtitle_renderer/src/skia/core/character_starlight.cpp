@@ -12,7 +12,8 @@
 namespace subtitle::skia {
 namespace {
 constexpr float pi = std::numbers::pi_v<float>;
-constexpr SkColor flightWhite = 0xffffe7b8;
+constexpr SkColor flightWhite = 0xffffe7b8, goldGlow = 0xffffa72b;
+constexpr float returnColorEnd = .28f;
 // Entry time follows the star's flight. Geometry and release times share the same sweep.
 constexpr float sweepStart = .024f, sweepDuration = .635f, turn = sweepStart + sweepDuration;
 constexpr float returnStart = .777f, atRest = 1.307f;
@@ -29,27 +30,33 @@ constexpr int entrySparks = 117;
 
 // Exit time is a fraction of the available exit window.
 constexpr float turnEnd = .18f, passEnd = .79f, departureEnd = .982f;
-constexpr float returnColorEnd = .28f;
 constexpr float startInsetEm = .035f, endInsetEm = .032f, returnHeightEm = .465f;
 constexpr float returnTrailEm = 1.44f, returnSparkLifetime = .115f;
 constexpr int returnSparks = 120;
 constexpr float flashStart = .78f, flashPeak = .884f, flashEnd = .979f;
 
-// Mix only at the handoff. Fixed colors and standalone effects keep their own palette.
-std::optional<SkColor> flightTint(std::optional<SkColor> endpoint, float amount) {
-    if (!endpoint) return std::nullopt;
-    if (amount <= 0.f) return flightWhite;
-    if (amount >= 1.f) return endpoint;
-    const auto a = SkColor4f::FromColor(flightWhite), b = SkColor4f::FromColor(*endpoint);
+SkColor mixColor(SkColor from, SkColor to, float amount) {
+    if (from == to || amount <= 0.f) return from;
+    if (amount >= 1.f) return to;
+    const auto a = SkColor4f::FromColor(from), b = SkColor4f::FromColor(to);
     return SkColor4f{std::lerp(a.fR, b.fR, amount), std::lerp(a.fG, b.fG, amount),
                      std::lerp(a.fB, b.fB, amount), std::lerp(a.fA, b.fA, amount)}.toSkColor();
 }
 
-SkColor4f trailColor(std::optional<SkColor> color, SkColor4f preset, float white = 0.f) {
-    if (!color) return preset;
+// The built-in star uses different golds for its halo, trail and highlights.
+// During a multicolor flight the light on each glyph fades from this palette.
+SkColor4f starLight(std::optional<SkColor> color, SkColor4f preset, float white = 0.f, float change = 1.f) {
+    if (!color || change <= 0.f) return preset;
     const auto c = SkColor4f::FromColor(*color);
-    return {std::lerp(c.fR, 1.f, white), std::lerp(c.fG, 1.f, white),
-            std::lerp(c.fB, 1.f, white), c.fA * preset.fA};
+    const SkColor4f tint{std::lerp(c.fR, 1.f, white), std::lerp(c.fG, 1.f, white),
+                         std::lerp(c.fB, 1.f, white), c.fA * preset.fA};
+    if (change >= 1.f) return tint;
+    return {std::lerp(preset.fR, tint.fR, change), std::lerp(preset.fG, tint.fG, change),
+            std::lerp(preset.fB, tint.fB, change), std::lerp(preset.fA, tint.fA, change)};
+}
+
+SkColor4f glowCore(float change) {
+    return {1.f, std::lerp(.97f, 1.f, change), std::lerp(.78f, 1.f, change), .92f};
 }
 
 float flightEnd(bool returns) { return returns ? atRest : turn; }
@@ -59,7 +66,8 @@ float sweepProgress(float time) {
 }
 }
 
-void CharacterMotion::sparkle(SkCanvas& canvas, SkPoint point, float r, float opacity, std::optional<SkColor> color) {
+void CharacterMotion::sparkle(SkCanvas& canvas, SkPoint point, float r, float opacity,
+                              std::optional<SkColor> color, float strength) {
     if (r < .2f || opacity <= 0.f) return;
     SkAutoCanvasRestore save(&canvas, true);
     canvas.translate(point.x(), point.y());
@@ -67,7 +75,7 @@ void CharacterMotion::sparkle(SkCanvas& canvas, SkPoint point, float r, float op
     paint.setAntiAlias(true);
     auto tint = SkColor4f::FromColor(0xfffff3b6);
     tint.fA = unit(opacity);
-    paint.setColor4f(trailColor(color, tint, .75f));
+    paint.setColor4f(starLight(color, tint, .75f, strength));
     SkPathBuilder star;
     star.moveTo(0, -r).quadTo(.08f*r, -.12f*r, .70f*r, 0).quadTo(.08f*r, .12f*r, 0, r)
         .quadTo(-.08f*r, .12f*r, -.70f*r, 0).quadTo(-.08f*r, -.12f*r, 0, -r).close();
@@ -75,12 +83,27 @@ void CharacterMotion::sparkle(SkCanvas& canvas, SkPoint point, float r, float op
 }
 
 void CharacterMotion::prepareStars(const ResolvedLine& line, int done) {
+    const auto& motion = line.characterMotion;
+    guideStart_ = line.scanline.starColor(0);
+    guideEnd_ = line.scanline.starColor(glyphs_.size() - 1);
+    // Keep spaces on the flight path but hold the previous visible color in
+    // singing order. Leading spaces take the first visible glyph's color.
+    std::size_t colorIndex = 0;
+    while (colorIndex + 1 < glyphs_.size() && glyphs_[colorIndex].ink.isEmpty()) ++colorIndex;
+    float previous = first_;
     for (std::size_t i = 0; i < glyphs_.size(); ++i) {
         auto& glyph = glyphs_[i];
         const auto& cell = line.cells[i];
         const auto center = glyph.ink.isEmpty()
             ? SkPoint{(cell.left + cell.right) * .5f, (cell.top + cell.bottom) * .5f} : glyph.ink.center();
         const float alongCenter = along(vertical_ ? center.y() : center.x());
+        // Overlapping glyphs can put ink centers out of order. Keep the color
+        // stops monotone in singing order without changing the animation cues.
+        glyph.center = previous = std::max(previous, alongCenter);
+        const auto guide = line.scanline.starColor(i);
+        if (!glyph.ink.isEmpty()) colorIndex = i;
+        glyph.dropColor = motion.dropColors.empty() ? guide : motion.dropColors[colorIndex];
+        glyph.returnColor = motion.returnColors.empty() ? guide : motion.returnColors[colorIndex];
         if (timing_.starReturn) glyph.cue = passTime(alongCenter);
         if (!timing_.entryMs || glyph.ink.isEmpty()) continue;
         top_ = std::min(top_, glyph.bounds.top());
@@ -94,23 +117,54 @@ void CharacterMotion::prepareStars(const ResolvedLine& line, int done) {
         }
         glyph.release = (low + high) * .5f;
     }
+    // Evaluate each actual flight after role slicing. A single color always
+    // stays at full strength, even when several roles share it.
+    const auto palette = [&](bool followsGuide, SkColor Glyph::*color, float change) {
+        if (followsGuide && motion.guideUsesGold) return StarPalette{true, 0.f};
+        const auto first = glyphs_.front().*color;
+        const bool varies = std::ranges::any_of(glyphs_, [&](const Glyph& g) { return g.*color != first; });
+        return StarPalette{false, varies ? change : 1.f};
+    };
+    dropPalette_ = palette(motion.dropColors.empty(), &Glyph::dropColor, motion.dropChange);
+    returnPalette_ = palette(motion.returnColors.empty(), &Glyph::returnColor, motion.returnChange);
     star_ = guide_ ? line.scanline.shape
-        : ScanlineShape::make("guiding_star", {255, 161, 39, 255}, .10f * em_, em_, startMs_, endMs_, done);
-    if (guide_) {
-        entryStarColor_ = line.scanline.guideEndpoint(false);
-        returnStarColor_ = line.scanline.guideEndpoint(true);
-    }
+        : ScanlineShape::make("guiding_star", ScanlineShape::guideGold, .10f * em_, em_, startMs_, endMs_, done);
     // Entry and exit own the star's fade even in a shortened display window.
     star_.displayStart = star_.displayEnd = 0;
     restingY_ = bottom_ + star_.starRadius() + ScanlineShape::starGapEm * em_;
 }
 
-std::optional<SkColor> CharacterMotion::dropColor(float time) const {
-    return flightTint(entryStarColor_, handoff() ? ease(handoffStart, handoffEnd, time) : 0.f);
+// Sample the original flight position for each trail point, even on the
+// return trip. The first and last stops meet the guide at its actual color.
+SkColor CharacterMotion::flightColor(float x, SkColor Glyph::*color) const {
+    const auto right = std::ranges::lower_bound(glyphs_, x, {}, &Glyph::center);
+    if (right == glyphs_.begin()) return glyphs_.front().*color;
+    if (right == glyphs_.end()) return glyphs_.back().*color;
+    const auto& left = *(right - 1);
+    const float u = (x - left.center) / (right->center - left.center);
+    return mixColor(left.*color, (*right).*color, ease(.32f, .68f, u));
 }
 
-std::optional<SkColor> CharacterMotion::returnColor(float progress) const {
-    return flightTint(returnStarColor_, 1.f - ease(0.f, returnColorEnd, progress));
+std::optional<SkColor> CharacterMotion::dropColor(float time, float x) const {
+    if (dropPalette_.gold) return std::nullopt;
+    const float arrival = handoff() ? ease(handoffStart, handoffEnd, time) : 0.f;
+    const auto warm = mixColor(flightWhite, guideStart_, arrival);
+    if (dropPalette_.change <= 0.f) return warm;
+    const auto full = mixColor(flightColor(x, &Glyph::dropColor), guideStart_, arrival);
+    return mixColor(warm, full, dropPalette_.change);
+}
+
+SkColor CharacterMotion::warmReturn(float progress) const {
+    return guide_ ? mixColor(flightWhite, guideEnd_, 1.f - ease(0.f, returnColorEnd, progress)) : flightWhite;
+}
+
+std::optional<SkColor> CharacterMotion::returnColor(float progress, float x) const {
+    if (returnPalette_.gold) return std::nullopt;
+    const auto warm = warmReturn(progress);
+    if (returnPalette_.change <= 0.f) return warm;
+    auto full = flightColor(x, &Glyph::returnColor);
+    if (guide_) full = mixColor(guideEnd_, full, ease(0.f, turnEnd, progress));
+    return mixColor(warm, full, returnPalette_.change);
 }
 
 float CharacterMotion::guideEdge(float edge, float progress) const {
@@ -143,8 +197,10 @@ CharacterTransformState CharacterMotion::dropPose(Frame frame, std::size_t index
 
 sk_sp<SkColorFilter> CharacterMotion::entryTint(Frame frame, std::size_t index) const {
     const float amount = .84f * (1.f - ease(.01f, .295f, frame.entry - glyphs_[index].release));
-    const auto alpha = unsigned(255.f * amount);
-    return alpha ? SkColorFilters::Blend(SkColorSetA(0xffffdf92, alpha), SkBlendMode::kSrcATop) : nullptr;
+    const auto gold = SkColorSetA(0xffffdf92, unsigned(255.f * amount));
+    const auto tint = starLight(glyphs_[index].dropColor, {0.f, 0.f, 0.f, amount}, .35f);
+    const auto color = mixColor(gold, tint.toSkColor(), dropPalette_.change);
+    return SkColorGetA(color) ? SkColorFilters::Blend(color, SkBlendMode::kSrcATop) : nullptr;
 }
 
 float CharacterMotion::sweep(float time) const {
@@ -189,12 +245,12 @@ void CharacterMotion::drawDropTrail(SkCanvas& canvas, SkPoint head, float time, 
             const float alpha = opacity * moving * (1.f-u) * (1.f-u);
             const float radius = scale * em_ * (.009f + .044f * (1.f-u));
             const int segments = std::max(1, int(std::ceil(distance / (radius * .55f))));
-            const auto color = dropColor(time - age);
+            const auto color = dropColor(time - age, pos.x());
             for (int j = 0; j < segments; ++j) {
                 const auto center = previous + (pos - previous) * (float(j) / segments);
-                paint.setColor4f(trailColor(color, {1.f, .67f, .21f, .14f * alpha}));
+                paint.setColor4f(starLight(color, {1.f, .67f, .21f, .14f * alpha}));
                 canvas.drawCircle(center, radius, paint);
-                paint.setColor4f(trailColor(color, {1.f, .93f, .69f, .43f * alpha}, .55f));
+                paint.setColor4f(starLight(color, {1.f, .93f, .69f, .43f * alpha}, .55f));
                 canvas.drawCircle(center, radius * .45f, paint);
             }
         }
@@ -208,14 +264,14 @@ void CharacterMotion::drawDropTrail(SkCanvas& canvas, SkPoint head, float time, 
         auto pos = flight(spawn);
         const float u = std::max(age / sparkLifetime, SkPoint::Distance(pos, head) / (reach * 1.12f));
         if (u >= 1.f) continue;
-        const auto color = dropColor(spawn);
+        const auto color = dropColor(spawn, pos.x());
         const float m = scale * em_;
         pos.offset(.08f*m*(variation(j+4)-.5f)*u, m*(.23f*(variation(j+13)-.5f)*u + .038f*u*u));
         const float alpha = (1.f-u) * (1.f-u) * moving * opacity;
         const float radius = m * (.005f + .011f * variation(j+2));
         if (j % 5 == 0) sparkle(canvas, pos, 2.45f * radius, alpha, color);
         else {
-            paint.setColor4f(trailColor(color, {1.f, .87f, .59f, alpha}, .55f));
+            paint.setColor4f(starLight(color, {1.f, .87f, .59f, alpha}, .55f));
             canvas.drawCircle(pos, radius, paint);
         }
     }
@@ -241,10 +297,11 @@ void CharacterMotion::drawStar(SkCanvas& canvas, Frame frame) const {
     canvas.translate(head.x(), head.y());
     canvas.scale(scale, scale);
     canvas.translate(-head.x(), -head.y());
-    const auto color = dropColor(time);
+    const auto color = dropColor(time, head.x());
     const float bright = 1.f - ease(.59f, 1.28f, time);
     if (bright > 0.f) {
-        glow(canvas, head, em_*.465f, opacity*.64f*bright*(lower_ ? .60f : 1.f), color.value_or(goldGlow));
+        glow(canvas, head, em_*.465f, opacity*.64f*bright*(lower_ ? .60f : 1.f),
+             color.value_or(goldGlow), glowCore(dropPalette_.change));
         sparkle(canvas, head, em_*.285f*bright, opacity*bright*(lower_ ? .64f : 1.f), color);
     }
     // Freeze the resting star at the singing clock's first sample.
@@ -268,7 +325,11 @@ void CharacterMotion::drawDropThread(SkCanvas& canvas, Frame frame, std::size_t 
     if (tip.y() <= anchor.y() + .036f * em_) return;
     const SkPoint start = anchor + (tip - anchor) * ease(.51f, .80f, age);
     const SkPoint axis[] = {start, tip};
-    const SkColor4f colors[] = {{1.f,.66f,.22f,0.f}, {1.f,.79f,.30f,.61f}, {1.f,.96f,.75f,.97f}};
+    const auto color = cell.dropColor;
+    const float change = dropPalette_.change;
+    const SkColor4f colors[] = {starLight(color, {1.f, .66f, .22f, 0.f}, 0.f, change),
+                                starLight(color, {1.f, .79f, .30f, .61f}, .2f, change),
+                                starLight(color, {1.f, .96f, .75f, .97f}, .7f, change)};
     const float stops[] = {0.f, .44f, 1.f};
     SkPaint paint;
     paint.setAntiAlias(true);
@@ -279,18 +340,21 @@ void CharacterMotion::drawDropThread(SkCanvas& canvas, Frame frame, std::size_t 
     paint.setStrokeWidth(em_ * .0118f);
     canvas.drawLine(start, tip, paint);
     paint.setShader(nullptr);
-    paint.setColor(0xffffc052);
-    paint.setAlphaf(opacity);
+    const auto light = [&](SkColor preset, float white) {
+        auto tint = SkColor4f::FromColor(preset);
+        tint.fA = opacity;
+        paint.setColor4f(starLight(color, tint, white, change));
+    };
+    light(0xffffc052, .2f);
     paint.setStyle(SkPaint::kStroke_Style);
     paint.setStrokeWidth(.011f * em_);
     canvas.drawCircle(tip, .026f * em_, paint);
     const float pulse = unit(1.f-std::abs(age-.175f)*5.f) + unit(1.f-std::abs(age-.682f)*10.f);
-    glow(canvas, tip, .16f * em_, pulse * .66f * opacity);
+    glow(canvas, tip, .16f * em_, pulse * .66f * opacity, mixColor(goldGlow, color, change), glowCore(change));
     paint.setStyle(SkPaint::kFill_Style);
-    paint.setColor(0xffffe8a0);
-    paint.setAlphaf(opacity);
+    light(0xffffe8a0, .6f);
     canvas.drawCircle(tip, .013f * em_, paint);
-    sparkle(canvas, start + (tip-start) * (.17f + .80f*ease(.105f,.58f,age)), em_*.039f, opacity);
+    sparkle(canvas, start + (tip-start) * (.17f + .80f*ease(.105f,.58f,age)), em_*.039f, opacity, color, change);
 }
 
 float CharacterMotion::returnEase(float u) { return .63f * u + .37f * ease(0.f, 1.f, u); }
@@ -358,9 +422,15 @@ CharacterTransformState CharacterMotion::returnPose(Frame frame, std::size_t ind
 }
 
 const char CharacterMotion::returnLight[] = R"(
-    float3 gold = mix(float3(1.0, 0.62, 0.20), float3(1.0, 0.865, 0.46),
-                      smoothstep(0.1, 0.98, float(src.a)));
-    lit = gold * smoothstep(0.035, 0.46, level);
+    float coverage = smoothstep(0.1, 0.98, float(src.a));
+    float3 light = mix(float3(1.0, 0.62, 0.20), float3(1.0, 0.865, 0.46), coverage);
+    if (starChange > 0.0) {
+        float4 star = float4(starColors.eval(p));
+        float3 tint = mix(star.rgb / max(star.a, 0.0001), float3(1.0), 0.35 * coverage);
+        amount *= mix(1.0, star.a, starChange);
+        light = mix(light, tint, starChange);
+    }
+    lit = light * smoothstep(0.035, 0.46, level);
 )";
 
 SkV3 CharacterMotion::returnTintClock(Frame frame) {
@@ -371,7 +441,8 @@ void CharacterMotion::drawReturnGlow(SkCanvas& canvas, Frame frame, const Glyph&
                                      const CharacterTransformState& pose) const {
     const float age = frame.exit - cell.cue;
     const float light = ease(-.105f, -.01f, age) * (1.f - ease(.01f, .125f, age));
-    glow(canvas, pose.matrix.mapPoint(cell.ink.center()), .80f * em_, .52f * light);
+    glow(canvas, pose.matrix.mapPoint(cell.ink.center()), .80f * em_, .52f * light,
+         mixColor(goldGlow, cell.returnColor, returnPalette_.change), glowCore(returnPalette_.change));
 }
 
 void CharacterMotion::drawReturnTrail(SkCanvas& canvas, SkPoint head, float t) const {
@@ -389,17 +460,17 @@ void CharacterMotion::drawReturnTrail(SkCanvas& canvas, SkPoint head, float t) c
         const auto point = returnPath(t - lag);
         const auto delta = point - previous;
         const float distance = delta.length();
-        const auto color = returnColor(t - lag);
+        const auto color = returnColor(t - lag, point.x());
         while (next < length + distance && next < reach) {
             const auto pos = previous + delta * ((next - length) / distance);
             const float u = std::max(lag / returnTrailSpan, next / reach);
             const float weight = (1.f-u) * (1.f-u) * (1.f - ease(.96f, 1.f, t));
             const float r = em_ * (.005f + .031f * (1.f-u));
-            paint.setColor4f(trailColor(color, {1.f, .52f, .045f, .092f * weight}));
+            paint.setColor4f(starLight(color, {1.f, .52f, .045f, .092f * weight}));
             canvas.drawCircle(pos, r * 2.25f, paint);
-            paint.setColor4f(trailColor(color, {1.f, .72f, .23f, .34f * weight}, .35f));
+            paint.setColor4f(starLight(color, {1.f, .72f, .23f, .34f * weight}, .35f));
             canvas.drawCircle(pos, r, paint);
-            paint.setColor4f(trailColor(color, {1.f, .97f, .75f, .75f * weight}, .75f));
+            paint.setColor4f(starLight(color, {1.f, .97f, .75f, .75f * weight}, .75f));
             canvas.drawCircle(pos, r * .38f, paint);
             next += std::max(.35f, .56f * r);
         }
@@ -417,13 +488,13 @@ void CharacterMotion::drawReturnSparks(SkCanvas& canvas, float t) const {
         if (age <= 0.f || age >= 1.f) continue;
         const float fade = std::sin(age*pi) * (1.f - ease(.932f, 1.f, t));
         auto point = returnPath(spawn);
-        const auto color = returnColor(spawn);
+        const auto color = returnColor(spawn, point.x());
         const float side = variation(i*4 + 73) - .48f;
         point.offset(em_ * (.10f * age + .09f * variation(3*i + 7)), em_ * side * (.14f + .54f * age));
         const float r = em_ * (.006f + .012f * variation(2*i + 21));
         if (i % 5 == 1) sparkle(canvas, point, r * 2.7f * fade, .92f * fade, color);
         else {
-            paint.setColor4f(trailColor(color, {1.f, .82f, .42f, .83f * fade}, .55f));
+            paint.setColor4f(starLight(color, {1.f, .82f, .42f, .83f * fade}, .55f));
             canvas.drawCircle(point, r, paint);
         }
     }
@@ -436,9 +507,10 @@ void CharacterMotion::drawReturnSparks(SkCanvas& canvas, float t) const {
         const float light = ease(-.045f, .025f, dt) * (1.f - ease(.024f, .144f, dt));
         if (light <= 0.f) continue;
         auto point = returnPath(glyph.cue);
-        const auto color = returnColor(glyph.cue);
+        std::optional<SkColor> color;
+        if (!returnPalette_.gold) color = mixColor(warmReturn(glyph.cue), glyph.returnColor, returnPalette_.change);
         point.offset(.30f * em_ * dt, -em_ * (.105f + .98f * dt));
-        glow(canvas, point, .38f * em_, .50f * light, color.value_or(goldGlow));
+        glow(canvas, point, .38f * em_, .50f * light, color.value_or(goldGlow), glowCore(returnPalette_.change));
         sparkle(canvas, point, em_ * light * (.074f + .026f * variation(53 + int(i))), light, color);
     }
 }
@@ -456,8 +528,9 @@ void CharacterMotion::drawReturn(SkCanvas& canvas, float t) const {
     drawReturnTrail(canvas, head, t);
     drawReturnSparks(canvas, t);
     if (alpha <= 0.f) return;
-    const auto color = returnColor(t);
-    glow(canvas, head, (.51f + .34f * flash) * em_, (.53f * strength + .4f * flash) * alpha, color.value_or(goldGlow));
+    const auto color = returnColor(t, head.x());
+    glow(canvas, head, (.51f + .34f * flash) * em_, (.53f * strength + .4f * flash) * alpha,
+         color.value_or(goldGlow), glowCore(returnPalette_.change));
     const float scale = (1.f + .35f * charge + .48f * flash) * alpha;
     canvas.translate(head.x(), head.y());
     canvas.scale(scale, scale);

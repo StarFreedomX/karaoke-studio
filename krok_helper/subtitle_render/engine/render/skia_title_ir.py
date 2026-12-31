@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from krok_helper.messages import SourceMessage
 from ...domain.models import GuideSymbol, Style, SubtitleStyleScheme, TimingChar, TimingLine, TimingTrack, title_line_units
-from ...domain.timing import LineAnimationOverride, visual_direction_field
+from ...domain.timing import LineAnimationOverride, STAR_COLOR_FIELDS, STAR_ROLE_FIELDS, visual_direction_field
 from ...domain.paint import KaraokeColorState, KaraokeColors
 from ...serialization.paint import paint_fill_from_dict
 from ...serialization.timing import guide_symbol_from_dict
@@ -202,7 +202,7 @@ def _title_lines(title, rows):
 # Every other animation needs lines with a clock, exactly like lyrics.
 _STILL_EFFECTS = {'fade', 'crystal_shatter'}
 _EFFECT_FIELDS = tuple(name for name in Style.__dataclass_fields__
-                       if name.startswith(('anim_fx_', 'fx_')) or name.endswith('_direction'))
+                       if name.startswith(('anim_fx_', 'fx_')) or name.endswith('_direction')) + STAR_COLOR_FIELDS
 _UTOPIA_LEAVE_MS = 750  # The renderer's length for one character, however long the exit is.
 _UTOPIA_STAGGER_MS = 200
 
@@ -264,9 +264,10 @@ def _moving_style(title, project):
     """Particles and directions look the way the project sets them up for lyrics."""
     style = title_style(title)
     schemes = dict(style.custom_style_schemes)
-    role = project.anim_fx_role_name
-    if role and role in project.custom_style_schemes:
-        schemes.setdefault(role, project.custom_style_schemes[role])
+    for field in ('anim_fx_role_name', *STAR_ROLE_FIELDS):
+        role = getattr(project, field)
+        if role and role in project.custom_style_schemes:
+            schemes.setdefault(role, project.custom_style_schemes[role])
     return replace(style, line_lead_in_ms=0, line_tail_ms=0, custom_style_schemes=schemes,
                    **{name: getattr(project, name) for name in _EFFECT_FIELDS})
 

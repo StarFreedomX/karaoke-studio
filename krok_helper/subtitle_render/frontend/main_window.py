@@ -367,6 +367,7 @@ from krok_helper.subtitle_render.settings.screen import (
 from krok_helper.subtitle_render.frontend.widgets.workspace_switcher import WorkspaceSwitcher
 from krok_helper.subtitle_render.domain.line_effects import LineEffects
 from krok_helper.subtitle_render.domain.timing import (
+    STAR_COLOR_FIELDS,
     VISUAL_DIRECTION_DEFAULTS,
     assign_role_to_track_rows,
     remap_track_role_labels,
@@ -997,6 +998,7 @@ _RENDER_ONLY_ANIM_STYLE_FIELDS: frozenset[str] = frozenset({
     "post_filter_enabled",
     "post_filters",
     *VISUAL_DIRECTION_DEFAULTS,
+    *STAR_COLOR_FIELDS,
     "scanline_effect",
     "scanline_effect_size_pct",
     "scanline_effect_count",
@@ -13308,6 +13310,9 @@ class SubtitleRenderWindow(QWidget):
                     counts["animation"] += 1
                     counts["entry"] += override.entry_anim != "inherit"
                     counts["exit"] += override.exit_anim != "inherit"
+                    for effect in (override.entry_anim, override.exit_anim):
+                        if effect in ("star_drop", "star_return"):
+                            counts[effect] = counts.get(effect, 0) + 1
                     counts["sing"] += (
                         override.karaoke_anim != "inherit" or override.sing_fx != "inherit"
                         or override.karaoke_stroke_flash is not None or override.wave_pct is not None
